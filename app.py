@@ -7,7 +7,9 @@ from engine import assess, FIELDS
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/":
+        if self.path == "/commands.js":
+            self.send_body(Path(__file__).with_name("commands.js").read_text(encoding="utf-8"), "application/javascript")
+        elif self.path == "/":
             page = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
             self.send_body(page.replace("__FIELDS__", json.dumps(FIELDS)), "text/html")
         else:
@@ -23,9 +25,10 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
                 return self.send_error(400)
+            result = assess(data)
         except (ValueError, RecursionError):
             return self.send_error(400)
-        self.send_body(json.dumps(assess(data)), "application/json")
+        self.send_body(json.dumps(result), "application/json")
 
     def send_body(self, body, kind):
         raw = body.encode()

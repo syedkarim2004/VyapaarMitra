@@ -11,6 +11,10 @@ nav{display:flex;flex-wrap:wrap;gap:6px}label,.line{display:flex;align-items:cen
 aside{padding:15px;background:#eaf4ef;border-radius:12px;margin:15px 0}aside p{margin:4px 0}b.tag{font-size:12px;letter-spacing:1px;color:#076b52;text-transform:uppercase}
 a{color:#066652}details{margin:16px 0;font-size:14px}summary{cursor:pointer}#statusMsg{margin:8px 0;font-size:14px}#out{min-width:0}#out span{font-weight:600;text-align:right;color:#855213}
 @media(max-width:760px){main{grid-template-columns:1fr}body{padding:14px}section{padding:16px}}
+.print-only{display:none}#out a{overflow-wrap:anywhere}
+@media print{body{padding:0;font-size:11pt}header,footer,nav,main>section:first-child,body>p,body>h1,button,details{display:none}
+main{display:block;margin:0}#out{border:0;padding:0}.print-only{display:block}
+.line,.entry{break-inside:avoid}a{font-size:10pt}aside{padding:6px}}
 </style>
 <header><strong>VyapaarMitra</strong><small>EY practice project &nbsp; / &nbsp; 01 &nbsp; Udyam</small></header>
 <h1>Which registration path fits?</h1><p>Barauni Bakery · Fictional sole proprietor. Use sample facts only. Never enter ID numbers.</p>
@@ -19,58 +23,108 @@ a{color:#066652}details{margin:16px 0;font-size:14px}summary{cursor:pointer}#sta
 <div class="row"><button class="primary" id="mic">● &nbsp; Speak</button><select id="lang" aria-label="Speech language"><option value="hi-IN">Hindi / Hinglish</option><option value="en-IN">English (India)</option></select></div>
 <div id="statusMsg" role="status">Try “Naya business hai” or “PAN nahi hai”.</div>
 <small>One fact at a time. Your browser may send audio to its speech provider. Confirm before applying.</small>
+<label>Try a typed transcript<input id="typed" maxlength="120" placeholder="PAN nahi hai"></label>
+<button id="preview">Check phrase</button> <button id="read">Read next step</button>
 <div id="fields"></div>
-<label>Compare a sample profile (.json)<input id="file" type="file" accept=".json" style="width:46%"></label>
-<small id="comparison"></small></section>
+<label>Compare up to 3 sample histories<input multiple id="file" type="file" accept=".json" style="width:46%"></label>
+<button id="clear">Remove sample histories</button> <small id="comparison"></small></section>
 <section id="out" aria-live="polite"></section></main>
 <footer>Practice only · No government connection, identity verification or submission. Refresh clears the session.</footer>
+<script src="/commands.js"></script>
 <script>
 const fields=__FIELDS__, el=id=>document.getElementById(id)
-let seq=0,log=[],docStatus=''
+let seq=0, log=[], records=[], revision=0, loading=false, invalid=false
 for(const [k,[name,options]] of Object.entries(fields)){
  el('fields').insertAdjacentHTML('beforeend','<label>'+name+'<select id="'+k+'">'+['Unknown',...options].map(x=>'<option>'+x+'</option>').join('')+'</select></label>')
  el(k).onchange=()=>update('Edited '+name)
 }
-const cases={'New bakery':['New','Yes','Yes','No','Unknown'],'Missing PAN':['New','Yes','No','No','Unknown'],'GST unclear':['New','Yes','Yes','Unknown','Unknown'],'Legacy':['Legacy','Yes','Yes','Yes','Yes'],'Already registered':['Existing Udyam'],'Conflict':['Conflicting']}
+const cases={'New bakery':['New','Yes','Yes','No','Unknown'],'Missing PAN':['New','Yes','No','No','Unknown'],'GST unclear':['New','Yes','Yes','Unknown','Unknown'],'Legacy':['Legacy','Yes','Yes','Yes','Yes'],'Already registered':['Existing Udyam'],'Conflict':['New','Yes','Yes','No','Unknown'],'Required GSTIN missing':['New','Yes','Yes','Yes','No']}
 for(const [name,values] of Object.entries(cases)){
  let b=document.createElement('button');b.textContent=name;el('samples').append(b)
- b.onclick=()=>{docStatus='';el('file').value='';Object.keys(fields).forEach((k,i)=>el(k).value=values[i]||'Unknown');update(name)}
+ b.onclick=()=>{log=[];revision++; records=[]; loading=invalid=false;el('file').value='';if(name==='Conflict') records=['Existing Udyam']; Object.keys(fields).forEach((k,i)=>el(k).value=values[i]||'Unknown');update(name)}
 }
 async function update(reason){
  const version=++seq, facts=Object.fromEntries(Object.keys(fields).map(k=>[k,el(k).value]))
- el('comparison').textContent=docStatus?'Sample record says '+docStatus:''
- if(docStatus && facts.status!=='Unknown' && facts.status!==docStatus)facts.status='Conflicting'
- else if(docStatus)facts.status=docStatus
+ if(loading || invalid){el('out').textContent='Waiting for valid records. Replace or remove the samples.';return}
+ facts.records=records.slice()
+ el('comparison').textContent=records.length?'Sample histories: '+records.join(' / '):''
  el('out').textContent='Checking…'
  try{
  const res=await fetch('/assess',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(facts)})
- const d=await res.json();if(version!==seq)return
- log.push({reason,reportedHistory:el('status').value,documentHistory:docStatus,facts,route:d.route,action:d.action})
- el('out').innerHTML='<b class="tag">02 &nbsp; '+d.action+'</b><h2>'+d.route+'</h2>'+
+ if(!res.ok)throw Error(); const d=await res.json();if(version!==seq)return
+ log.push({reason,reportedHistory:el('status').value,documentHistory:d.sampleHistories,facts,route:d.route,action:d.action})
+ const references=Object.entries(d.evidence).map(([key,v])=>
+  '<p class="entry"><b>'+key+' · '+v.notification+' · '+v.clause+'</b><br>'+v.summary+
+  '<br><a target="_blank" rel="noopener" href="'+v.url+'">Official text</a> · '+
+  '<a target="_blank" rel="noopener" href="'+v.date_basis+'">Applicable from '+v.effective+'</a> · '+v.test+'</p>').join('')
+ const pack='<div class="print-only"><h2>'+d.business+'</h2><p>'+d.notice+'</p>'+
+  Object.keys(fields).map(k=>fields[k][0]+': '+facts[k]).join(' · ')+
+  '<p>Sample histories: '+(d.sampleHistories.join(', ')||'None')+'</p></div>'
+ el('out').innerHTML=pack+'<b class="tag">02 &nbsp; '+d.action+'</b><h2>'+d.route+'</h2>'+
  d.checklist.map(x=>'<div class="line">'+x.item+' · '+x.source+'<span>'+x.state+'</span></div>').join('')+
  '<aside><b>'+ (d.questions.length?'Next steps':'Draft for review')+'</b>'+
  (d.questions.length?d.questions.map(q=>'<p>'+q+'</p>').join(''):'<p>'+d.business+' requests '+d.route.toLowerCase()+'. Review the reported facts above before proceeding.</p>')+'</aside>'+
- '<details open><summary>Why this result?</summary>'+Object.entries(d.evidence).map(([k,v])=>'<p>'+k+' · '+v+'</p>').join('')+
- '<a target="_blank" rel="noopener" href="'+d.source+'">Ministry of MSME · Must Follow ↗</a></details><button id="save">Download case &amp; history ↓</button>'
+ '<details open><summary>Why this result?</summary>'+references+'</details>'+
+ '<div class="print-only">'+references+'<h3>Case history</h3>'+log.map((e,i)=>
+ '<p class="entry">'+(i+1)+'. '+e.reason+' · '+e.reportedHistory+' / '+e.documentHistory.join(', ')+
+ ' · PAN '+e.facts.pan+' · '+e.route+' · '+e.action+'</p>').join('')+'</div>'+
+ '<small>Local source snapshot · '+Object.values(d.evidence)[0].reviewed+' · Verify changes on the official portal. No filing.</small><p></p>'+
+ '<button id="save">Download case &amp; history ↓</button> <button id="print">Print decision pack</button>'
+ el('print').onclick=()=>window.print()
  el('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({...d,log},null,2)],{type:'application/json'}));a.download='bakery-case.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
  }catch{if(version===seq)el('out').textContent='Check that the Python server is running, then change a field.'}
 }
+el('clear').onclick=()=>{
+ revision++; records=[]; loading=invalid=false; el('file').value='';update('Samples removed')
+}
 el('file').onchange=async e=>{
- const f=e.target.files[0];if(!f)return
- try{if(f.size>4096)throw Error();let s=JSON.parse(await f.text()).status
- if(!fields.status[1].includes(s))throw Error();docStatus=s;update('Compared sample record')}
- catch{docStatus='';update('Invalid record');el('comparison').textContent='Choose the supplied sample JSON.'}
+ const files=Array.from(e.target.files)
+ if(!files.length)return
+ const token=++revision
+ loading=true; el('comparison').textContent='Reading…';update('Loading')
+ try{
+  if(files.length>3)throw Error()
+  const parsed=await Promise.all(files.map(async f=>{
+   if(f.size>4096)throw Error()
+   const value=JSON.parse(await f.text()).status
+   if(!['New','Existing Udyam','Legacy'].includes(value))throw Error()
+   return value
+  }))
+  if(token!==revision)return
+  records=parsed;loading=invalid=false;update('Compared sample records')
+ }catch{
+  if(token!==revision)return
+  loading=false;invalid=true;el('comparison').textContent='Invalid sample. Choose up to three valid JSON files.'
+  update('Invalid sample')
+ }
+}
+function interpret(raw,source) {
+ const msg=el('statusMsg')
+ if(/[0-9०-९]/.test(raw)){msg.textContent='Use status words only. Do not share numbers.';return}
+ const p=propose(raw)
+ msg.textContent=source+' “'+raw+'” — '
+ if(!p){msg.textContent+='No supported command. Choose a field manually.';return}
+ if(p.question){msg.textContent+=p.question;return}
+ const label=fields[p.field][0]+': '+el(p.field).value+' → '+p.value
+ if(!confirm(label+'?')){msg.textContent+='Cancelled. No change.';return}
+ el(p.field).value=p.value;msg.textContent+=label;update(source+' confirmed')
+}
+el('preview').onclick=()=>{interpret(el('typed').value,'Typed');el('typed').value=''}
+el('read').onclick=()=>{
+ if(!window.speechSynthesis){el('statusMsg').textContent='Speech playback unavailable.';return}
+ speechSynthesis.cancel()
+ const voice=new SpeechSynthesisUtterance(el('out').querySelector('aside')?.innerText||'Check the case first.')
+ voice.lang='en-IN';speechSynthesis.speak(voice)
 }
 el('mic').onclick=()=>{
  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition,msg=el('statusMsg')
- if(!Speech){msg.textContent='Voice unavailable. Use the dropdowns.';return}
- const rec=new Speech();rec.lang=el('lang').value
+ if(!Speech){msg.textContent='Speech unavailable. Use the dropdowns.';return}
+ const rec=new Speech(), version=seq
+ rec.lang=el('lang').value
  rec.onerror=()=>msg.textContent='Speech unavailable. Use the dropdowns or retry.'
  rec.onresult=e=>{
- let t=e.results[0][0].transcript.toLowerCase().trim().replace(/[।.!?]$/,'')
- let match=[['status','New',/^(naya business|नया बिजनेस|नया बिज़नेस|नया बिज़नेस)( hai| है)?$|^new business$/],['status','Existing Udyam',/^existing udyam$|^already registered$/],['status','Legacy',/^legacy registration$/],['pan','No',/^(pan|पैन) (nahi|nahin|नहीं|नही)( hai| है)?$|^no pan$/],['pan','Yes',/^(pan|पैन) (hai|है)$|^i have pan$/]].find(x=>x[2].test(t))
- msg.textContent='Heard “'+t+'”. '+(match?'Confirm the field below.':'No reliable match. Choose a field manually.')
- if(match && confirm(fields[match[0]][0]+' → '+match[1]+'?')){el(match[0]).value=match[1];update('Voice confirmed')}
+  if(seq!==version){msg.textContent='Case changed. Repeat the command.';return}
+  interpret(e.results[0][0].transcript,'Voice')
  }
  rec.start();msg.textContent='Listening…'
 }

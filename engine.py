@@ -1,11 +1,6 @@
-"""Practice rules only. Source numbers correspond to 'Must Follow' on the portal."""
-SOURCE = "https://udyamregistration.gov.in/"
-RULES = {
-    "R1": "One Udyam registration per enterprise. Activities can be added to it.",
-    "R2": "EM-II, UAM or other prior Ministry registrations require re-registration.",
-    "R3": "The portal describes online self-declaration without document uploads.",
-    "R4": "Check Aadhaar and PAN availability. GSTIN depends on GST applicability.",
-}
+"""Practice checklist. Decisions are local safeguards, not official determinations."""
+from sources import PORTAL as SOURCE, SOURCES
+
 FIELDS = {
     "status": ("Registration history", ["New", "Existing Udyam", "Legacy", "Conflicting"]),
     "aadhaar": ("Aadhaar available", ["Yes", "No"]),
@@ -19,6 +14,13 @@ def assess(profile):
     # Keep unknown facts unknown. Never guess a regulatory requirement.
     facts = {key: profile.get(key) if profile.get(key) in choices else "Unknown"
              for key, (_, choices) in FIELDS.items()}
+    records = profile.get("records", [])
+    if not isinstance(records, list) or len(records) > 3 or any(
+            value not in ("New", "Existing Udyam", "Legacy") for value in records):
+        raise ValueError("Invalid sample histories")
+    owner = facts["status"]
+    if len(set(records)) > 1 or (records and owner not in ("Unknown", records[0])):
+        facts["status"] = "Conflicting"
     history = facts["status"]
     rows = []
     questions = []
@@ -37,23 +39,24 @@ def assess(profile):
     elif history == "Unknown":
         route = "Confirm history first"
         questions.append("Is this a new business, an existing Udyam holder or a legacy registration?")
-        check("Prior registration", "Unresolved", "R2")
+        check("Prior registration", "Unresolved", "R1")
     else:
         route = "New registration" if history == "New" else "Legacy re-registration"
         check(route, "Applicable", "R1" if history == "New" else "R2")
         check("Document uploads to portal", "Not applicable", "R3")
         required = ["aadhaar", "pan"]
+        check("GSTIN applicability", "Applicable" if facts["gst"] == "Yes" else
+              "Not applicable" if facts["gst"] == "No" and facts["gstin"] != "Yes"
+              else "Conditional", "G")
         if facts["gst"] == "Yes":
             required.append("gstin")
-        elif facts["gst"] == "No" and facts["gstin"] != "Yes":
-            check("GSTIN for this scenario", "Not applicable", "R4")
-        else:
-            check("GSTIN applicability", "Conditional", "R4")
+        elif facts["gst"] != "No" or facts["gstin"] == "Yes":
             questions.append("Have a reviewer confirm GST applicability and any existing GSTIN.")
         for field in required:
             name = FIELDS[field][0].split()[0]
             value = facts[field]
-            check(name, {"Yes": "Reported present", "No": "Missing", "Unknown": "Unresolved"}[value], "R4")
+            check(name, {"Yes": "Reported present", "No": "Missing", "Unknown": "Unresolved"}[value],
+                  {"aadhaar": "A", "pan": "P", "gstin": "G"}[field])
             if value != "Yes":
                 questions.append(f"Can the owner confirm {name} availability without sharing its number?")
 
@@ -63,7 +66,10 @@ def assess(profile):
         action = "Needs clarification"
     else:
         action = "Mock application summary"
-    return dict(business="Barauni Bakery · fictional sole proprietor", route=route,
+    if any(row["source"] not in SOURCES for row in rows):
+        raise ValueError("Unmapped checklist rule")
+    return dict(reportedHistory=owner, sampleHistories=records,
+                business="Barauni Bakery · fictional sole proprietor", route=route,
                 action=action, facts=facts, checklist=rows, questions=questions,
-                evidence={r["source"]: RULES[r["source"]] for r in rows},
+                evidence={r["source"]: SOURCES[r["source"]] for r in rows},
                 source=SOURCE, notice="Practice only. Self-reported inputs. No approval or filing.")
