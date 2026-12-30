@@ -1,0 +1,78 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VyapaarMitra · Udyam practice</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1090px;padding:24px;background:#f6f5ee;color:#172e2a;font:16px/1.5 system-ui}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{border-bottom:1px solid #cccfc5;padding-bottom:18px;font-size:20px}
+small,footer{font-size:13px;color:#52655f}h1{font:clamp(32px,5vw,54px) Georgia;margin:28px 0 8px}h2{font-size:21px;margin:4px 0 12px}p{margin:6px 0 16px}
+main{display:grid;grid-template-columns:1fr 1.15fr;gap:20px;margin:18px 0}section{background:white;padding:24px;border-radius:18px;border:1px solid #dedfd5}
+button,select{font:inherit;font-size:14px;color:inherit;background:white;padding:10px;border:1px solid #c4cfc9;border-radius:9px;cursor:pointer}
+button:hover{border-color:#096b55}button.primary{background:#09594a;color:white;border:none;padding:12px 18px}
+nav{display:flex;flex-wrap:wrap;gap:6px}label,.line{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;padding:10px 0;border-bottom:1px solid #eee}
+aside{padding:15px;background:#eaf4ef;border-radius:12px;margin:15px 0}aside p{margin:4px 0}b.tag{font-size:12px;letter-spacing:1px;color:#076b52;text-transform:uppercase}
+a{color:#066652}details{margin:16px 0;font-size:14px}summary{cursor:pointer}#statusMsg{margin:8px 0;font-size:14px}#out{min-width:0}#out span{font-weight:600;text-align:right;color:#855213}
+@media(max-width:760px){main{grid-template-columns:1fr}body{padding:14px}section{padding:16px}}
+</style>
+<header><strong>VyapaarMitra</strong><small>EY practice project &nbsp; / &nbsp; 01 &nbsp; Udyam</small></header>
+<h1>Which registration path fits?</h1><p>Barauni Bakery · Fictional sole proprietor. Use sample facts only. Never enter ID numbers.</p>
+<nav id="samples"></nav>
+<main><section><b class="tag">01 &nbsp; Business facts</b><h2>Tell us about the bakery</h2>
+<div class="row"><button class="primary" id="mic">● &nbsp; Speak</button><select id="lang" aria-label="Speech language"><option value="hi-IN">Hindi / Hinglish</option><option value="en-IN">English (India)</option></select></div>
+<div id="statusMsg" role="status">Try “Naya business hai” or “PAN nahi hai”.</div>
+<small>One fact at a time. Your browser may send audio to its speech provider. Confirm before applying.</small>
+<div id="fields"></div>
+<label>Compare a sample profile (.json)<input id="file" type="file" accept=".json" style="width:46%"></label>
+<small id="comparison"></small></section>
+<section id="out" aria-live="polite"></section></main>
+<footer>Practice only · No government connection, identity verification or submission. Refresh clears the session.</footer>
+<script>
+const fields=__FIELDS__, el=id=>document.getElementById(id)
+let seq=0,log=[],docStatus=''
+for(const [k,[name,options]] of Object.entries(fields)){
+ el('fields').insertAdjacentHTML('beforeend','<label>'+name+'<select id="'+k+'">'+['Unknown',...options].map(x=>'<option>'+x+'</option>').join('')+'</select></label>')
+ el(k).onchange=()=>update('Edited '+name)
+}
+const cases={'New bakery':['New','Yes','Yes','No','Unknown'],'Missing PAN':['New','Yes','No','No','Unknown'],'GST unclear':['New','Yes','Yes','Unknown','Unknown'],'Legacy':['Legacy','Yes','Yes','Yes','Yes'],'Already registered':['Existing Udyam'],'Conflict':['Conflicting']}
+for(const [name,values] of Object.entries(cases)){
+ let b=document.createElement('button');b.textContent=name;el('samples').append(b)
+ b.onclick=()=>{docStatus='';el('file').value='';Object.keys(fields).forEach((k,i)=>el(k).value=values[i]||'Unknown');update(name)}
+}
+async function update(reason){
+ const version=++seq, facts=Object.fromEntries(Object.keys(fields).map(k=>[k,el(k).value]))
+ el('comparison').textContent=docStatus?'Sample record says '+docStatus:''
+ if(docStatus && facts.status!=='Unknown' && facts.status!==docStatus)facts.status='Conflicting'
+ else if(docStatus)facts.status=docStatus
+ el('out').textContent='Checking…'
+ try{
+ const res=await fetch('/assess',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(facts)})
+ const d=await res.json();if(version!==seq)return
+ log.push({reason,reportedHistory:el('status').value,documentHistory:docStatus,facts,route:d.route,action:d.action})
+ el('out').innerHTML='<b class="tag">02 &nbsp; '+d.action+'</b><h2>'+d.route+'</h2>'+
+ d.checklist.map(x=>'<div class="line">'+x.item+' · '+x.source+'<span>'+x.state+'</span></div>').join('')+
+ '<aside><b>'+ (d.questions.length?'Next steps':'Draft for review')+'</b>'+
+ (d.questions.length?d.questions.map(q=>'<p>'+q+'</p>').join(''):'<p>'+d.business+' requests '+d.route.toLowerCase()+'. Review the reported facts above before proceeding.</p>')+'</aside>'+
+ '<details open><summary>Why this result?</summary>'+Object.entries(d.evidence).map(([k,v])=>'<p>'+k+' · '+v+'</p>').join('')+
+ '<a target="_blank" rel="noopener" href="'+d.source+'">Ministry of MSME · Must Follow ↗</a></details><button id="save">Download case &amp; history ↓</button>'
+ el('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({...d,log},null,2)],{type:'application/json'}));a.download='bakery-case.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+ }catch{if(version===seq)el('out').textContent='Check that the Python server is running, then change a field.'}
+}
+el('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return
+ try{if(f.size>4096)throw Error();let s=JSON.parse(await f.text()).status
+ if(!fields.status[1].includes(s))throw Error();docStatus=s;update('Compared sample record')}
+ catch{docStatus='';update('Invalid record');el('comparison').textContent='Choose the supplied sample JSON.'}
+}
+el('mic').onclick=()=>{
+ const Speech=window.SpeechRecognition||window.webkitSpeechRecognition,msg=el('statusMsg')
+ if(!Speech){msg.textContent='Voice unavailable. Use the dropdowns.';return}
+ const rec=new Speech();rec.lang=el('lang').value
+ rec.onerror=()=>msg.textContent='Speech unavailable. Use the dropdowns or retry.'
+ rec.onresult=e=>{
+ let t=e.results[0][0].transcript.toLowerCase().trim().replace(/[।.!?]$/,'')
+ let match=[['status','New',/^(naya business|नया बिजनेस|नया बिज़नेस|नया बिज़नेस)( hai| है)?$|^new business$/],['status','Existing Udyam',/^existing udyam$|^already registered$/],['status','Legacy',/^legacy registration$/],['pan','No',/^(pan|पैन) (nahi|nahin|नहीं|नही)( hai| है)?$|^no pan$/],['pan','Yes',/^(pan|पैन) (hai|है)$|^i have pan$/]].find(x=>x[2].test(t))
+ msg.textContent='Heard “'+t+'”. '+(match?'Confirm the field below.':'No reliable match. Choose a field manually.')
+ if(match && confirm(fields[match[0]][0]+' → '+match[1]+'?')){el(match[0]).value=match[1];update('Voice confirmed')}
+ }
+ rec.start();msg.textContent='Listening…'
+}
+update('Started')
+</script></html>
